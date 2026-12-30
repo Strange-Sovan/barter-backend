@@ -17,14 +17,21 @@ router.get('/', async (req, res, next) => {
   try {
     const cartId = await getOrCreateCart(req.user.id);
     const items = await executeQuery(
-      `SELECT ci.id, ci.listing_id, ci.quantity, l.title, l.price, l.currency, l.user_id AS seller_id,
+      `SELECT ci.id, ci.listing_id, ci.quantity, l.title,
+              COALESCE(
+                (SELECT b.amount FROM auctions a JOIN bids b ON b.auction_id = a.id
+                 WHERE a.listing_id = l.id AND b.user_id = ? AND b.status = 'won'
+                 ORDER BY b.id DESC LIMIT 1),
+                l.price
+              ) AS price,
+              l.currency, l.user_id AS seller_id,
               l.listing_type, l.status,
               (SELECT li.image_url FROM listing_images li WHERE li.listing_id = l.id ORDER BY li.is_primary DESC, li.order_no ASC, li.id ASC LIMIT 1) AS primary_image
        FROM cart_items ci
        JOIN listings l ON l.id = ci.listing_id
        WHERE ci.cart_id = ? AND l.deleted_at IS NULL
        ORDER BY ci.id DESC`,
-      [cartId],
+      [req.user.id, cartId],
     );
 
     const total = items.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 1), 0);
@@ -125,11 +132,18 @@ router.post('/checkout', async (req, res, next) => {
       const cartId = carts[0].id;
 
       const [items] = await conn.execute(
-        `SELECT ci.listing_id, ci.quantity, l.title, l.price, l.user_id AS seller_id
+        `SELECT ci.listing_id, ci.quantity, l.title,
+                COALESCE(
+                  (SELECT b.amount FROM auctions a JOIN bids b ON b.auction_id = a.id
+                   WHERE a.listing_id = l.id AND b.user_id = ? AND b.status = 'won'
+                   ORDER BY b.id DESC LIMIT 1),
+                  l.price
+                ) AS price,
+                l.user_id AS seller_id
          FROM cart_items ci
          JOIN listings l ON l.id = ci.listing_id
          WHERE ci.cart_id = ? AND l.status = 'approved' AND l.deleted_at IS NULL`,
-        [cartId],
+        [req.user.id, cartId],
       );
 
       if (!items.length) {

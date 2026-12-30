@@ -17,8 +17,7 @@ const generateSlug = (title, userId) => {
 const badRequest = (message) =>
   Object.assign(new Error(message), { statusCode: 400 });
 
-// Services can only be bought. Bidding is not built yet, so products
-// can only be buy_exchange for now.
+// Services can only be bought. Products support buy_only, buy_exchange, and auction.
 const sellingFields = (listingType, data) => {
   if (listingType === 'service') {
     return {
@@ -29,8 +28,29 @@ const sellingFields = (listingType, data) => {
     };
   }
 
-  if (data.selling_mode && data.selling_mode !== 'buy_exchange') {
-    throw badRequest('Only buy or exchange listings are supported right now.');
+  const allowedModes = ['buy_exchange', 'buy_only', 'auction'];
+  const sellingMode = data.selling_mode || 'buy_exchange';
+
+  if (!allowedModes.includes(sellingMode)) {
+    throw badRequest('Invalid selling mode for product listing.');
+  }
+
+  if (sellingMode === 'auction') {
+    return {
+      sellingMode: 'auction',
+      exchangeAvailable: 0,
+      saleAvailable: 0,
+      exchangeDescription: null,
+    };
+  }
+
+  if (sellingMode === 'buy_only') {
+    return {
+      sellingMode: 'buy_only',
+      exchangeAvailable: 0,
+      saleAvailable: 1,
+      exchangeDescription: null,
+    };
   }
 
   return {

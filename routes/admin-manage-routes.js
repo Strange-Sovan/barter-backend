@@ -35,6 +35,64 @@ router.patch('/users/:id/status', requirePermission('users.suspend'), async (req
   }
 });
 
+router.delete('/users/:id', requirePermission('users.suspend'), async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    await executeQuery('UPDATE users SET deleted_at = NOW(), status = \'deleted\' WHERE id = ?', [id]);
+    await addAuditLog(req.admin.id, 'user.delete', 'user', id, {});
+    res.status(200).json({ success: true, message: 'User deleted.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Listings by type (products / services)
+router.get('/listings', requirePermission('listings.approve'), async (req, res, next) => {
+  try {
+    const type = ['product', 'service'].includes(req.query.type) ? req.query.type : null;
+    const where = type
+      ? `WHERE l.listing_type = ? AND l.deleted_at IS NULL`
+      : `WHERE l.deleted_at IS NULL`;
+    const params = type ? [type] : [];
+    const rows = await executeQuery(
+      `SELECT l.id, l.title, l.listing_type, l.selling_mode, l.price, l.status, l.created_at,
+              u.name AS seller_name, u.mobile AS seller_mobile, c.title AS category_title
+       FROM listings l
+       JOIN users u ON u.id = l.user_id
+       JOIN categories c ON c.id = l.category_id
+       ${where}
+       ORDER BY l.id DESC LIMIT 200`,
+      params,
+    );
+    res.status(200).json({ success: true, message: 'Listings fetched.', data: rows });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Auctions (live / completed)
+router.get('/auctions', requirePermission('listings.approve'), async (req, res, next) => {
+  try {
+    const group = req.query.status === 'completed' ? 'completed' : 'live';
+    const where =
+      group === 'completed'
+        ? `WHERE a.status IN ('sold', 'failed', 'cancelled', 'awaiting_payment')`
+        : `WHERE a.status IN ('live', 'scheduled')`;
+    const rows = await executeQuery(
+      `SELECT a.*, l.title AS listing_title, u.name AS seller_name, b.name AS bidder_name
+       FROM auctions a
+       JOIN listings l ON l.id = a.listing_id
+       JOIN users u ON u.id = l.user_id
+       LEFT JOIN users b ON b.id = a.current_bidder_id
+       ${where}
+       ORDER BY a.id DESC LIMIT 200`,
+    );
+    res.status(200).json({ success: true, message: 'Auctions fetched.', data: rows });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // Orders
 router.get('/orders', requirePermission('orders.read'), async (_req, res, next) => {
   try {

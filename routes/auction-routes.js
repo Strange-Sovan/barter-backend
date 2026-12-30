@@ -29,6 +29,87 @@ router.get('/listing/:listingId', async (req, res, next) => {
   }
 });
 
+// GET /api/auctions/seller-bids (auth) -> seller's auction products with latest bid per user
+router.get('/seller-bids', authenticateUser, async (req, res, next) => {
+  try {
+    const auctions = await executeQuery(
+      `SELECT a.id, a.listing_id, a.base_amount, a.increment_amount, a.current_amount,
+              a.starts_at, a.ends_at, a.status, l.title
+       FROM auctions a
+       JOIN listings l ON l.id = a.listing_id
+       WHERE l.user_id = ? AND l.deleted_at IS NULL
+       ORDER BY a.id DESC`,
+      [req.user.id],
+    );
+
+    const results = [];
+    for (const auction of auctions) {
+      const bids = await executeQuery(
+        `SELECT b.id, b.user_id, b.amount, b.status, b.created_at, u.name AS bidder_name, u.mobile AS bidder_mobile
+         FROM bids b
+         JOIN users u ON u.id = b.user_id
+         INNER JOIN (
+           SELECT MAX(id) AS latest_id
+           FROM bids
+           WHERE auction_id = ?
+           GROUP BY user_id
+         ) latest ON latest.latest_id = b.id
+         ORDER BY b.amount DESC`,
+        [auction.id],
+      );
+      results.push({ ...auction, bids });
+    }
+
+    res.status(200).json({ success: true, message: 'Seller auction bids fetched.', data: results });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /api/auctions/:auctionId/bids/:bidId/approve (auth - seller approves winning bid)
+router.post('/:auctionId/bids/:bidId/approve', authenticateUser, async (req, res, next) => {
+  try {
+    const auctionId = Number(req.params.auctionId);
+    const bidId = Number(req.params.bidId);
+
+    await executeTransaction(async (conn) => {
+      const [rows] = await conn.execute(
+        `SELECT a.id, l.user_id AS seller_id
+         FROM auctions a JOIN listings l ON l.id = a.listing_id
+         WHERE a.id = ? LIMIT 1 FOR UPDATE`,
+        [auctionId],
+      );
+      if (!rows.length || rows[0].seller_id !== req.user.id) {
+        const err = new Error('Auction not found or not authorized.');
+        err.statusCode = 403;
+        throw err;
+      }
+
+      const [bidRows] = await conn.execute(
+        'SELECT id, user_id, amount FROM bids WHERE id = ? AND auction_id = ? LIMIT 1',
+        [bidId, auctionId],
+      );
+      if (!bidRows.length) {
+        const err = new Error('Bid not found.');
+        err.statusCode = 404;
+        throw err;
+      }
+      const winningBid = bidRows[0];
+
+      await conn.execute(`UPDATE bids SET status = 'unpaid' WHERE auction_id = ? AND id != ?`, [auctionId, bidId]);
+      await conn.execute(`UPDATE bids SET status = 'won' WHERE id = ?`, [bidId]);
+      await conn.execute(
+        `UPDATE auctions SET status = 'awaiting_payment', current_amount = ?, current_bidder_id = ? WHERE id = ?`,
+        [winningBid.amount, winningBid.user_id, auctionId],
+      );
+    });
+
+    res.status(200).json({ success: true, message: 'Bid approved successfully.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // GET /api/auctions/my-bids (auth)
 router.get('/my-bids', authenticateUser, async (req, res, next) => {
   try {
@@ -104,12 +185,18 @@ router.post('/:auctionId/bids', authenticateUser, async (req, res, next) => {
         throw err;
       }
       const auction = rows[0];
-      const minBid = auction.current_amount
-        ? Number(auction.current_amount) + Number(auction.increment_amount || 100)
-        : Number(auction.base_amount);
+      const increment = Number(auction.increment_amount || 100);
+      const anchor = auction.current_amount ? Number(auction.current_amount) : Number(auction.base_amount);
+      const minBid = auction.current_amount ? anchor + increment : anchor;
 
       if (!amount || amount < minBid) {
         const err = new Error(`Bid must be at least ₹${minBid}.`);
+        err.statusCode = 400;
+        throw err;
+      }
+
+      if ((amount - anchor) % increment !== 0) {
+        const err = new Error(`Bid must increase in multiples of ₹${increment} (e.g. ₹${minBid}, ₹${minBid + increment}).`);
         err.statusCode = 400;
         throw err;
       }
