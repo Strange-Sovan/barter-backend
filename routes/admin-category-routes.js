@@ -10,8 +10,8 @@ import {
 const router = express.Router();
 
 router.use(authenticateAdmin);
-router.post('/', requirePermission('category.manage'), createCategory);
-router.put('/:id', requirePermission('category.manage'), updateCategory);
-router.delete('/:id', requirePermission('category.manage'), deleteCategory);
+router.post('/', requirePermission('categories.manage'), createCategory);
+router.put('/:id', requirePermission('categories.manage'), updateCategory);
+router.delete('/:id', requirePermission('categories.manage'), deleteCategory);
 
 export default router;

@@ -8,10 +8,11 @@ router.use(authenticateUser);
 router.get('/', async (req, res, next) => {
   try {
     const rows = await executeQuery(
-      `SELECT w.id, w.listing_id, l.title, l.price, l.slug
+      `SELECT w.listing_id, w.created_at, l.title, l.price, l.slug, l.listing_type, l.selling_mode, l.city, l.state,
+              (SELECT li.image_url FROM listing_images li WHERE li.listing_id = l.id ORDER BY li.is_primary DESC, li.order_no ASC, li.id ASC LIMIT 1) AS primary_image
        FROM wishlists w JOIN listings l ON l.id = w.listing_id
        WHERE w.user_id = ? AND l.status = 'approved' AND l.deleted_at IS NULL
-       ORDER BY w.id DESC`,
+       ORDER BY w.created_at DESC`,
       [req.user.id],
     );
     res.status(200).json({ success: true, message: 'Wishlist fetched successfully.', data: rows });

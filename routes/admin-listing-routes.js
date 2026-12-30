@@ -7,7 +7,7 @@ import { addAuditLog } from '../services/audit-service.js';
 const router = express.Router();
 router.use(authenticateAdmin);
 
-router.get('/pending', requirePermission('listing.approve'), async (req, res, next) => {
+router.get('/pending', requirePermission('listings.approve'), async (req, res, next) => {
   try {
     const rows = await executeQuery(
       `SELECT id, title, listing_type, selling_mode, user_id, status, created_at
@@ -17,7 +17,7 @@ router.get('/pending', requirePermission('listing.approve'), async (req, res, ne
   } catch (error) { next(error); }
 });
 
-router.post('/:id/approve', requirePermission('listing.approve'), async (req, res, next) => {
+router.post('/:id/approve', requirePermission('listings.approve'), async (req, res, next) => {
   try {
     const id = Number(req.params.id);
     const result = await executeQuery(
@@ -31,7 +31,7 @@ router.post('/:id/approve', requirePermission('listing.approve'), async (req, re
   } catch (error) { next(error); }
 });
 
-router.post('/:id/reject', requirePermission('listing.approve'), async (req, res, next) => {
+router.post('/:id/reject', requirePermission('listings.approve'), async (req, res, next) => {
   try {
     const id = Number(req.params.id);
     const reason = String(req.body.reason || '').trim();

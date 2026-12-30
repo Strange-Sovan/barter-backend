@@ -52,6 +52,7 @@ router.put(
 router.delete('/:id', deleteListingController);
 
 router.patch('/:id/submit', submitListingController);
+router.post('/:id/submit', submitListingController);
 
 router.delete('/:id/images/:imageId', removeListingImageController);
 router.patch('/:id/images/:imageId/primary', setPrimaryListingImageController);

@@ -31,25 +31,30 @@ try {
   const adminId = adminRows[0].id;
 
   await connection.execute(
-    `INSERT IGNORE INTO roles (name) VALUES ('Super Admin'), ('Category Admin'), ('Listing Admin')`,
+    `INSERT IGNORE INTO roles (name) VALUES ('super_admin'), ('admin'), ('moderator'), ('support')`,
   );
   await connection.execute(
-    `INSERT IGNORE INTO permissions (name, perm_key) VALUES
-      ('Manage categories', 'category.manage'),
-      ('Approve listings', 'listing.approve'),
-      ('Manage admins', 'admin.manage'),
-      ('Resolve disputes', 'dispute.resolve')`,
+    `INSERT IGNORE INTO permissions (perm_key) VALUES
+      ('users.read'),
+      ('users.suspend'),
+      ('listings.approve'),
+      ('categories.manage'),
+      ('orders.read'),
+      ('disputes.resolve'),
+      ('content.manage'),
+      ('settings.manage'),
+      ('admins.manage')`,
   );
 
   await connection.execute(
     `INSERT IGNORE INTO admin_roles (admin_id, role_id)
-     SELECT ?, r.id FROM roles r WHERE r.name = 'Super Admin'`,
+     SELECT ?, r.id FROM roles r WHERE r.name = 'super_admin'`,
     [adminId],
   );
   await connection.execute(
     `INSERT IGNORE INTO role_permissions (role_id, permission_id)
      SELECT r.id, p.id FROM roles r JOIN permissions p
-     WHERE r.name = 'Super Admin'`,
+     WHERE r.name = 'super_admin'`,
   );
 
   await connection.commit();

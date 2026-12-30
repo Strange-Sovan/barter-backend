@@ -22,6 +22,13 @@ import adminCategoryRoutes from './routes/admin-category-routes.js';
 import catalogRoutes from './routes/catalog-routes.js';
 import wishlistRoutes from './routes/wishlist-routes.js';
 import adminListingRoutes from './routes/admin-listing-routes.js';
+import cartRoutes from './routes/cart-routes.js';
+import orderRoutes from './routes/order-routes.js';
+import chatRoutes from './routes/chat-routes.js';
+import auctionRoutes from './routes/auction-routes.js';
+import membershipRoutes from './routes/membership-routes.js';
+import trustRoutes from './routes/trust-routes.js';
+import adminManageRoutes from './routes/admin-manage-routes.js';
 
 const app = express();
 
@@ -82,6 +89,13 @@ app.use('/api/admin/categories', adminCategoryRoutes);
 app.use('/api/catalog', catalogRoutes);
 app.use('/api/wishlist', wishlistRoutes);
 app.use('/api/admin/listings', adminListingRoutes);
+app.use('/api/cart', cartRoutes);
+app.use('/api/orders', orderRoutes);
+app.use('/api/chat', chatRoutes);
+app.use('/api/auctions', auctionRoutes);
+app.use('/api/plans', membershipRoutes);
+app.use('/api/trust', trustRoutes);
+app.use('/api/admin', adminManageRoutes);
 
 // Unknown API endpoint
 app.use((req, res) => {

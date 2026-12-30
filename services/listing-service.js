@@ -1,4 +1,3 @@
-
 import {
   executeQuery,
   executeTransaction,
@@ -13,6 +12,68 @@ const generateSlug = (title, userId) => {
     .slice(0, 150);
 
   return `${baseSlug}-${userId}-${Date.now()}`;
+};
+
+const badRequest = (message) =>
+  Object.assign(new Error(message), { statusCode: 400 });
+
+// Services can only be bought. Bidding is not built yet, so products
+// can only be buy_exchange for now.
+const sellingFields = (listingType, data) => {
+  if (listingType === 'service') {
+    return {
+      sellingMode: 'buy_only',
+      exchangeAvailable: 0,
+      saleAvailable: 1,
+      exchangeDescription: null,
+    };
+  }
+
+  if (data.selling_mode && data.selling_mode !== 'buy_exchange') {
+    throw badRequest('Only buy or exchange listings are supported right now.');
+  }
+
+  return {
+    sellingMode: 'buy_exchange',
+    exchangeAvailable: data.exchange_available ? 1 : 0,
+    saleAvailable: data.sale_available ? 1 : 0,
+    exchangeDescription: data.exchange_description || null,
+  };
+};
+
+const IMAGE_EDITABLE = ['draft', 'rejected', 'approved'];
+
+// Lock the seller's listing before changing its images.
+const lockForImageChange = async (connection, listingId, userId) => {
+  const [rows] = await connection.execute(
+    `SELECT id, status
+     FROM listings
+     WHERE id = ?
+       AND user_id = ?
+       AND deleted_at IS NULL
+     FOR UPDATE`,
+    [listingId, userId],
+  );
+
+  if (!rows.length) return null;
+
+  if (!IMAGE_EDITABLE.includes(rows[0].status)) {
+    throw badRequest(
+      'Images can only be changed on draft, rejected or approved listings.',
+    );
+  }
+
+  return rows[0];
+};
+
+// An approved listing needs approval again after its images change.
+const sendBackForApproval = async (connection, listing) => {
+  if (listing.status !== 'approved') return;
+
+  await connection.execute(
+    "UPDATE listings SET status = 'pending' WHERE id = ?",
+    [listing.id],
+  );
 };
 
 // Create a product or service listing.
@@ -50,6 +111,7 @@ export const createListing = async (userId, data, files = []) => {
       throw error;
     }
 
+    const selling = sellingFields(data.listing_type, data);
     const slug = generateSlug(data.title, userId);
 
     const [listingResult] = await connection.execute(
@@ -77,18 +139,16 @@ export const createListing = async (userId, data, files = []) => {
         userId,
         data.category_id,
         data.listing_type,
-        data.listing_type === 'service'
-          ? 'buy_only'
-          : (data.selling_mode || 'buy_exchange'),
+        selling.sellingMode,
         data.title,
         slug,
         data.description,
         data.price ?? null,
         data.currency || 'INR',
         data.is_price_negotiable ? 1 : 0,
-        data.exchange_available ? 1 : 0,
-        data.sale_available ? 1 : 0,
-        data.exchange_description || null,
+        selling.exchangeAvailable,
+        selling.saleAvailable,
+        selling.exchangeDescription,
         data.city || null,
         data.state || null,
         data.pincode || null,
@@ -208,7 +268,10 @@ export const getMyListings = async (userId) => {
        l.currency,
        l.exchange_available,
        l.sale_available,
+       l.selling_mode,
+       l.city,
        l.status,
+       l.rejection_reason,
        l.created_at,
        c.title AS category_title,
        (
@@ -349,9 +412,12 @@ export const updateListing = async (listingId, userId, data) => {
       throw error;
     }
 
+    const selling = sellingFields(existing.listing_type, data);
+
     await connection.execute(
       `UPDATE listings
        SET category_id = ?,
+           selling_mode = ?,
            title = ?,
            description = ?,
            price = ?,
@@ -368,13 +434,14 @@ export const updateListing = async (listingId, userId, data) => {
        WHERE id = ? AND user_id = ?`,
       [
         data.category_id,
+        selling.sellingMode,
         data.title,
         data.description,
         data.price ?? null,
         data.is_price_negotiable ? 1 : 0,
-        data.exchange_available ? 1 : 0,
-        data.sale_available ? 1 : 0,
-        data.exchange_description || null,
+        selling.exchangeAvailable,
+        selling.saleAvailable,
+        selling.exchangeDescription,
         data.city || null,
         data.state || null,
         data.pincode || null,
@@ -458,7 +525,10 @@ export const updateListing = async (listingId, userId, data) => {
       }
     }
 
-    return { id: listingId, status: 'draft' };
+    return {
+      id: listingId,
+      status: existing.status === 'approved' ? 'pending' : 'draft',
+    };
   });
 };
 
@@ -518,27 +588,12 @@ export const saveListingImages = async (listingId, userId, files) => {
   }
 
   return executeTransaction(async (connection) => {
-    const [listings] = await connection.execute(
-      `SELECT id, status
-       FROM listings
-       WHERE id = ?
-         AND user_id = ?
-         AND deleted_at IS NULL
-       FOR UPDATE`,
-      [listingId, userId],
-    );
+    const listing = await lockForImageChange(connection, listingId, userId);
 
-    if (!listings.length) {
+    if (!listing) {
       throw Object.assign(new Error('Listing not found.'), {
         statusCode: 404,
       });
-    }
-
-    if (!['draft', 'rejected'].includes(listings[0].status)) {
-      throw Object.assign(
-        new Error('Images can only be uploaded to draft or rejected listings.'),
-        { statusCode: 400 },
-      );
     }
 
     const [countRows] = await connection.execute(
@@ -579,43 +634,47 @@ export const saveListingImages = async (listingId, userId, files) => {
       );
     }
 
+    await sendBackForApproval(connection, listing);
+
     return imagePaths;
   });
 };
 
-export const removeListingImage = async (listingId, imageId, userId) => {
-  const result = await executeTransaction(async (connection) => {
-    const [rows] = await connection.execute(
-      `SELECT l.id FROM listings l
-       WHERE l.id = ? AND l.user_id = ? AND l.deleted_at IS NULL
-       LIMIT 1`,
-      [listingId, userId],
-    );
-    if (!rows.length) return null;
+export const removeListingImage = async (listingId, imageId, userId) =>
+  executeTransaction(async (connection) => {
+    const listing = await lockForImageChange(connection, listingId, userId);
+    if (!listing) return null;
+
     const [deleted] = await connection.execute(
       'DELETE FROM listing_images WHERE id = ? AND listing_id = ?',
       [imageId, listingId],
     );
-    return deleted.affectedRows > 0;
+    if (!deleted.affectedRows) return false;
+
+    await sendBackForApproval(connection, listing);
+    return true;
   });
-  return result;
-};
 
 export const setPrimaryListingImage = async (listingId, imageId, userId) =>
   executeTransaction(async (connection) => {
-    const [rows] = await connection.execute(
-      `SELECT l.id FROM listings l
-       WHERE l.id = ? AND l.user_id = ? AND l.deleted_at IS NULL
-       LIMIT 1`,
-      [listingId, userId],
-    );
-    if (!rows.length) return null;
+    const listing = await lockForImageChange(connection, listingId, userId);
+    if (!listing) return null;
+
     const [images] = await connection.execute(
       'SELECT id FROM listing_images WHERE id = ? AND listing_id = ? LIMIT 1',
       [imageId, listingId],
     );
     if (!images.length) return null;
-    await connection.execute('UPDATE listing_images SET is_primary = 0 WHERE listing_id = ?', [listingId]);
-    await connection.execute('UPDATE listing_images SET is_primary = 1 WHERE id = ? AND listing_id = ?', [imageId, listingId]);
+
+    await connection.execute(
+      'UPDATE listing_images SET is_primary = 0 WHERE listing_id = ?',
+      [listingId],
+    );
+    await connection.execute(
+      'UPDATE listing_images SET is_primary = 1 WHERE id = ? AND listing_id = ?',
+      [imageId, listingId],
+    );
+
+    await sendBackForApproval(connection, listing);
     return true;
   });
